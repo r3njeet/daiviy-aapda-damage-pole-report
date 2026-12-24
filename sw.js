@@ -1,7 +1,7 @@
 /* Offline support: keeps the app files on the phone so it opens with no network.
    Change VERSION whenever you upload new app files, so phones pick up the update. */
-const VERSION = 'pole-report-v2.1.0';
-const OCR_CACHE = 'pole-cdn-libs-v2';   // OCR + PDF tools from the CDN (pinned versions)
+const VERSION = 'pole-report-v2.3.0';
+const OCR_CACHE = 'pole-cdn-libs-v2';   // OCR, PDF + Excel tools from the CDN (pinned versions)
 const SHELL = ['./', './index.html', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
@@ -19,7 +19,7 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   // photo-reading (OCR) and PDF tools from the CDN: download once, then serve from the phone
-  if (url.hostname === 'cdn.jsdelivr.net' && /tesseract|jspdf|html2canvas/.test(url.pathname)) {
+  if (url.hostname === 'cdn.jsdelivr.net' && /tesseract|jspdf|html2canvas|exceljs/.test(url.pathname)) {
     e.respondWith(caches.open(OCR_CACHE).then(c => c.match(req).then(hit => hit ||
       // ask with CORS: a plain <script> request gives an unreadable ("opaque") reply that could not be checked or saved
       fetch(req.url, { mode: 'cors', credentials: 'omit' }).then(res => {
