@@ -201,7 +201,7 @@
         <img id="vPrev" class="vprev" alt="Photo preview" hidden>
         <div id="vLocStat" class="stat" hidden></div>
         <div id="vManual" hidden>
-          <p class="muted" style="margin:10px 0 0">No location was found in this photo — enter it from the site record (decimal, e.g. 27.959849).</p>
+          <p class="muted" style="margin:10px 0 0">Or enter the location from the site record (decimal, e.g. 27.959849).</p>
           <div class="row">
             <div><label class="f">Lat <span class="req">*</span></label><input id="vLat" inputmode="decimal" placeholder="27.959849"></div>
             <div><label class="f">Long <span class="req">*</span></label><input id="vLng" inputmode="decimal" placeholder="80.212704"></div>
@@ -377,9 +377,9 @@ const DB = (() => {
 /* ---------------- state ---------------- */
 const S = { meta: null, outbox: [], syncing: false, loc: null };
 
-async function loadMeta() {
+async function loadMeta(manual) {
   $('noApi').hidden = apiReady;
-  if (!apiReady) { $('loading').hidden = true; $('hdrSub').textContent = 'सेटअप बाकी'; return; }
+  if (!apiReady) { $('loading').hidden = true; $('hdrSub').textContent = 'सेटअप बाकी'; $('vWait').textContent = 'App link is not set (config.js).'; return; }
   if (!S.meta) {
     try { const c = await DB.get('kv', 'meta'); if (c && c.meta) useMeta(c.meta, c.savedAt, true); } catch (e) {}
   }
@@ -393,9 +393,12 @@ async function loadMeta() {
       $('loading').innerHTML = '<span style="color:var(--err)">' + esc(e.offline
         ? 'नेटवर्क नहीं है और उपकेन्द्र सूची अभी इस फोन पर डाउनलोड नहीं हुई है। एक बार इंटरनेट से खोलें।'
         : e.message) + '</span><br><br><button class="btn ghost" onclick="loadMeta()">↻ फिर कोशिश करें</button>';
+      $('vWait').innerHTML = '<span style="color:var(--err)">' + esc(e.offline
+        ? 'No network, and the substation list is not on this phone yet. Open the app once with internet.'
+        : e.message) + '</span><br><br><button class="btn ghost" onclick="loadMeta()">↻ Try again</button>';
     }
   }
-  netStatus(); renderHistory(); syncNow();
+  netStatus(); renderHistory(); syncNow(manual === true);
 }
 
 function useMeta(meta, savedAt, fromCache) {
@@ -459,9 +462,13 @@ $('feeder').onchange = onFeeder;
 /* ---------------- location: GPS ---------------- */
 function locStatus(html, cls) { const el = $('locStat'); el.hidden = !html; el.className = 'stat ' + (cls || ''); el.innerHTML = html || ''; }
 // Each location method takes a ticket; only the most recent one may write (GPS vs photo vs typing).
+const MAX_ACC = 20;                       // GPS readings worse than ±20 m are not accepted
+const accOk = a => Math.round(a) <= MAX_ACC;
 S.locSeq = 0;
 const newLocTicket = () => ++S.locSeq;
 const isCurrent = t => t === S.locSeq;
+// A new GPS / photo attempt replaces the old location, so an earlier site's values can never be saved by mistake.
+function clearLoc() { $('lat').value = ''; $('lng').value = ''; S.loc = null; S.photoTime = ''; }
 function setLoc(lat, lng, how) {
   $('lat').value = Number(lat).toFixed(6); $('lng').value = Number(lng).toFixed(6);
   S.loc = how; checkLoc();
@@ -471,13 +478,16 @@ const mapLink = (la, lo) => `<a href="https://www.google.com/maps?q=${la},${lo}"
 $('btnGps').onclick = () => {
   if (!navigator.geolocation) { locStatus('यह ब्राउज़र GPS नहीं पढ़ सकता। स्वयं भरें।', 'bad'); return; }
   const btn = $('btnGps'); btn.disabled = true; $('thumb').hidden = true;
-  const ticket = newLocTicket();
+  const ticket = newLocTicket(); clearLoc();
   locStatus('<span class="spin"></span> GPS से लोकेशन ली जा रही है… (खुले में खड़े हों)', '');
   let best = null, done = false;
   const finish = () => {
     if (done) return; done = true; navigator.geolocation.clearWatch(w); clearTimeout(t); btn.disabled = false;
     if (!isCurrent(ticket)) return;                       // user switched to another method meanwhile
     if (!best) { locStatus('लोकेशन नहीं मिली। फोन का GPS / Location चालू करें और इस साइट को Location की अनुमति दें, फिर दोबारा कोशिश करें।', 'bad'); return; }
+    if (!accOk(best.accuracy)) {
+      locStatus(`GPS की सटीकता ±${Math.round(best.accuracy)} मीटर है — ±${MAX_ACC} मीटर या बेहतर चाहिए, इसलिए लोकेशन नहीं भरी गई। खुले आसमान के नीचे खड़े होकर GPS बटन दोबारा दबाएँ।`, 'bad'); return;
+    }
     setLoc(best.latitude, best.longitude, 'gps');
     S.locAcc = best.accuracy;
     checkLoc();
@@ -485,13 +495,14 @@ $('btnGps').onclick = () => {
   const w = navigator.geolocation.watchPosition(p => {
     if (!best || p.coords.accuracy < best.accuracy) best = p.coords;
     if (!isCurrent(ticket)) return finish();
-    locStatus(`<span class="spin"></span> सटीकता ±${Math.round(best.accuracy)} मीटर… बेहतर होने की प्रतीक्षा`, '');
+    locStatus(`<span class="spin"></span> सटीकता ±${Math.round(best.accuracy)} मीटर… ±${MAX_ACC} मीटर या बेहतर की प्रतीक्षा`, '');
     if (best.accuracy <= 15) finish();
   }, e => {
     if (e.code === 1 && isCurrent(ticket)) { done = true; btn.disabled = false; navigator.geolocation.clearWatch(w); clearTimeout(t);
       locStatus('Location की अनुमति नहीं मिली। ब्राउज़र सेटिंग में इस साइट को Location की अनुमति दें और फोन का GPS चालू करें।', 'bad'); }
   }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
-  const t = setTimeout(finish, 25000);   // use the best reading after 25 s
+  const t = setTimeout(finish, 40000);   // stop after 40 s; the best reading is used only if it is within MAX_ACC
+  S.gpsStop = finish;
 };
 
 /* ---------------- location: from photo (EXIF GPS) ---------------- */
@@ -499,12 +510,13 @@ $('btnPhoto').onclick = () => $('photoIn').click();
 $('photoIn').onchange = async e => {
   const file = e.target.files && e.target.files[0]; e.target.value = '';
   if (!file) return;
-  const ticket = newLocTicket();
+  const ticket = newLocTicket(); clearLoc();
+  locStatus('<span class="spin"></span> फोटो पढ़ी जा रही है…', '');
   try {
     const buf = await file.slice(0, 1024 * 1024).arrayBuffer();     // EXIF is at the start of the file
     const ex = readExif(buf);
-    const url = URL.createObjectURL(file); $('thumb').src = url; $('thumb').hidden = false;
     if (!isCurrent(ticket)) return;
+    const url = URL.createObjectURL(file); $('thumb').src = url; $('thumb').hidden = false;
     if (ex && ex.lat != null) {                                        // 1) hidden GPS data in the file
       setLoc(ex.lat, ex.lng, 'photo');
       S.photoTime = ex.time || '';
@@ -527,7 +539,7 @@ $('photoIn').onchange = async e => {
     } catch (err) {
       if (isCurrent(ticket)) locStatus(esc(err.message) + ' — GPS बटन से लें या स्वयं भरें।', 'bad');
     } finally { $('btnPhoto').disabled = false; }
-  } catch (err) { locStatus('फोटो पढ़ी नहीं जा सकी: ' + esc(err.message), 'bad'); }
+  } catch (err) { if (isCurrent(ticket)) locStatus('फोटो पढ़ी नहीं जा सकी: ' + esc(err.message), 'bad'); }
 };
 
 // Minimal EXIF reader for JPEG: returns {lat, lng, time} from the GPS / Exif tags.
@@ -695,8 +707,17 @@ function newSid() {
   const a = new Uint8Array(8); crypto.getRandomValues(a);
   return Date.now().toString(36) + '-' + Array.from(a, x => x.toString(16).padStart(2, '0')).join('');
 }
-$('form').onsubmit = async e => {
-  e.preventDefault();
+// Runs a save only once even if the button is tapped twice; the button stays off for a moment after saving.
+async function saveOnce(btn, fn) {
+  if (btn.disabled) return;
+  btn.disabled = true;
+  let saved = false;
+  try { saved = await fn(); }
+  catch (err) { toast('Error: ' + err.message, true); }
+  finally { if (saved) setTimeout(() => { btn.disabled = false; }, 1200); else btn.disabled = false; }
+}
+$('form').onsubmit = e => { e.preventDefault(); saveOnce($('btnSave'), saveReport); };
+async function saveReport() {
   const v = id => $(id).value.trim();
   const need = [['upkhand', 'उपखण्ड'], ['upkendra', 'उपकेन्द्र'], ['feeder', 'फीडर'], ['sthan', 'स्थान'], ['poles', 'क्षतिग्रस्त पोलो की संख्या'], ['lat', 'Latitude'], ['lng', 'Longitude']];
   for (const [id, name] of need) if (!v(id)) { toast(name + ' भरें / चुनें', true); $(id).focus(); return; }
@@ -714,11 +735,13 @@ $('form').onsubmit = async e => {
   } catch (err) { toast('फोन में सेव नहीं हो सका: ' + err.message, true); return; }
   // keep उपखण्ड / उपकेन्द्र / फीडर for the next report; clear the rest
   ['sthan', 'poles', 'lat', 'lng', 'tippani'].forEach(id => $(id).value = '');
+  newLocTicket(); if (S.gpsStop) S.gpsStop();        // a GPS / photo search still running must not fill the next report
   S.loc = null; $('thumb').hidden = true; locStatus('');
   toast(navigator.onLine ? 'सेव हुआ ✓ अपलोड हो रहा है…' : 'फोन में सेव हुआ ✓ नेटवर्क आने पर अपने-आप अपलोड होगा');
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  await renderHistory(); netStatus(); syncNow();
-};
+  renderHistory(); netStatus(); syncNow();
+  return true;
+}
 
 async function syncNow(manual) {
   if (S.syncing || !apiReady) return;
@@ -730,6 +753,7 @@ async function syncNow(manual) {
   netStatus();
   let sent = 0, offline = false;
   for (const it of items) {
+    if (!manual && it.nextTry > Date.now()) continue;      // rejected by the server earlier: wait before trying again
     try {
       const res = it.type === 'verify'
         ? await call('submitVerification', it.rec, { data: it.photo.split(',')[1] }, { sid: it.sid })
@@ -738,7 +762,8 @@ async function syncNow(manual) {
       await DB.put('history', { sid: it.sid, type: it.type || 'report', at: it.at, rec: it.rec, status: 'done', sn: res.sn });
       sent++;
     } catch (e) {
-      it.tries++; it.lastError = e.message;
+      it.lastError = e.message;
+      if (!e.offline) { it.tries++; it.nextTry = Date.now() + Math.min(360, 2 ** it.tries) * 60000; }   // 2, 4, 8 … min, at most 6 h
       try { await DB.put('outbox', it); await DB.put('history', { sid: it.sid, type: it.type || 'report', at: it.at, rec: it.rec, status: e.offline ? 'waiting' : 'error', error: e.offline ? '' : e.message }); } catch (x) {}
       if (e.offline) { offline = true; break; }
     }
@@ -795,7 +820,7 @@ window.addEventListener('offline', netStatus);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && navigator.onLine) syncNow(); });
 setInterval(() => { if ((S.outbox || []).length && navigator.onLine) syncNow(); netStatus(); }, 60000);
 $('btnSync').onclick = () => syncNow(true);
-$('btnRefresh').onclick = () => loadMeta();
+$('btnRefresh').onclick = () => loadMeta(true);
 
 /* =====================================================
    DASHBOARD
@@ -931,7 +956,7 @@ window.addEventListener('popstate', () => closeSub(true));
 /* =====================================================
    VERIFICATION
    ===================================================== */
-const V = { photo: null, fix: null, watch: null, gpsErr: '', ticket: 0, mmode: '', cond: '' };
+const V = { photo: null, fix: null, watch: null, gpsErr: '', gpsDenied: false, ticket: 0, mmode: '', cond: '' };
 
 function setupVerification(first) {
   const m = S.meta, vi = m.verification || {};
@@ -968,7 +993,7 @@ function vOnSubst(keepF) {
   if (!k) $('vFeeder').disabled = true;
   vRemember();
 }
-function vRemember() { lsSet('vSubdiv', $('vSubdiv').value); lsSet('vSubst', $('vSubst').value); lsSet('vFeeder', $('vFeeder').value); }
+function vRemember() { lsSet('vSubdiv', $('vSubdiv').value); lsSet('vSubst', $('vSubst').value); lsSet('vFeeder', $('vFeeder').value); if (V.photo) vShowPhoto(); }   // preview shows the feeder now selected
 $('vSubdiv').onchange = () => vOnSubdiv();
 $('vSubst').onchange = () => vOnSubst();
 $('vFeeder').onchange = vRemember;
@@ -988,9 +1013,9 @@ function vGpsView() {
   if (V.photo) { el.hidden = true; return; }
   el.hidden = false;
   if (V.fix) {
-    const good = V.fix.acc <= 30;
+    const good = accOk(V.fix.acc);
     el.className = 'stat ' + (good ? 'ok' : 'warn');
-    el.innerHTML = `📍 GPS ready (±${Math.round(V.fix.acc)} m)${good ? '' : ' — improving…'} · used for "Take photo"`;
+    el.innerHTML = `${good ? '📍 GPS ready' : '⏳ GPS not accurate enough yet'} (±${Math.round(V.fix.acc)} m)${good ? '' : ` — ±${MAX_ACC} m or better is needed, stand in the open`} · used for "Take photo"`;
   } else if (V.gpsErr) {
     el.className = 'stat bad'; el.innerHTML = '⚠️ ' + esc(V.gpsErr);
   } else { el.className = 'stat'; el.innerHTML = '<span class="spin"></span> Getting GPS for the camera photo… (allow location if asked)'; }
@@ -1000,19 +1025,31 @@ function vStartGps() {
   V.watch = navigator.geolocation.watchPosition(p => {
     const f = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy || 0, time: Date.now() };
     if (!V.fix || f.acc <= V.fix.acc || Date.now() - V.fix.time > 15000) V.fix = f;
-    V.gpsErr = ''; vGpsView();
+    V.gpsErr = ''; V.gpsDenied = false; vGpsView();
   }, e => {
+    V.gpsDenied = e.code === 1;
     if (!V.fix) { V.gpsErr = e.code === 1 ? 'Location permission denied — allow location for this site and turn on phone GPS.' : 'GPS not available yet — turn on phone location (GPS).'; vGpsView(); }
   }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
 }
 function vStopGps() { if (V.watch != null && navigator.geolocation) navigator.geolocation.clearWatch(V.watch); V.watch = null; }
-function vGetFix(wait) {
-  if (V.fix && Date.now() - V.fix.time < 60000) return Promise.resolve(V.fix);
+// Waits for a recent reading of ±MAX_ACC m or better; fails with the reason after `wait` ms.
+function vGetFix(wait, progress) {
+  const good = () => V.fix && Date.now() - V.fix.time < 60000 && accOk(V.fix.acc);
+  if (good()) return Promise.resolve(V.fix);
+  if (!navigator.geolocation) return Promise.reject(new Error('This browser cannot read GPS.'));
+  if (V.gpsDenied) { vStopGps(); V.gpsDenied = false; }          // permission may have been given since
+  vStartGps();
   return new Promise((res, rej) => {
-    if (!navigator.geolocation) return rej(new Error('This browser cannot read GPS.'));
-    navigator.geolocation.getCurrentPosition(p => { V.fix = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy || 0, time: Date.now() }; res(V.fix); },
-      e => rej(new Error(e.code === 1 ? 'Location permission denied.' : 'GPS location not available.')),
-      { enableHighAccuracy: true, maximumAge: 30000, timeout: wait || 20000 });
+    const start = Date.now(), t = setInterval(() => {
+      if (good()) { clearInterval(t); return res(V.fix); }
+      const recent = V.fix && Date.now() - V.fix.time < 60000 ? V.fix : null;
+      if (V.gpsDenied) { clearInterval(t); return rej(new Error('Location permission denied — allow location for this site and turn on phone GPS.')); }
+      if (Date.now() - start > wait) {
+        clearInterval(t);
+        return rej(new Error(recent ? `GPS accuracy is only ±${Math.round(recent.acc)} m — ±${MAX_ACC} m or better is needed.` : 'GPS location could not be read. Turn on phone location.'));
+      }
+      if (progress) progress(recent);
+    }, 300);
   });
 }
 
@@ -1033,9 +1070,11 @@ function toCanvas(im) {
   cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
   return cv;
 }
-// print location + date on the photo (bottom band)
-function stampCanvas(cv, lines) {
+// copy of a photo with location + date printed on it (bottom band); the original canvas is not changed
+function stampCanvas(src, lines) {
+  const cv = document.createElement('canvas'); cv.width = src.width; cv.height = src.height;
   const g = cv.getContext('2d'), w = cv.width, h = cv.height;
+  g.drawImage(src, 0, 0);
   const fs = Math.max(16, Math.round(Math.min(w, h) / 17)), pad = Math.round(fs * 0.5), lh = Math.round(fs * 1.25);
   const bh = pad * 2 + lh * lines.length;
   g.fillStyle = 'rgba(0,0,0,0.62)'; g.fillRect(0, h - bh, w, bh);
@@ -1051,10 +1090,17 @@ const stampLines = (lat, lng, acc, when, note) => [
 const exifWhen = t => { const m = String(t || '').match(/(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}` : ''; };
 
 function vLocStatus(html, cls) { const el = $('vLocStat'); el.hidden = !html; el.className = 'stat ' + (cls || ''); el.innerHTML = html || ''; }
+// V.photo = { cv: photo without stamp, stamp: print location on it?, lat, lng, acc, when, note, src }
+// The stamp is made from the values selected NOW, so it always matches the row that is saved.
+function vPhotoJpeg(p, lat, lng) {
+  const cv = p.stamp ? stampCanvas(p.cv, stampLines(lat, lng, p.acc, p.when, p.note)) : p.cv;
+  return cv.toDataURL('image/jpeg', 0.82);
+}
 function vShowPhoto() {
-  const p = V.photo;
-  $('vPrev').hidden = !p; if (p) $('vPrev').src = p.dataUrl;
-  $('vManual').hidden = !(p && p.src === 'manual');
+  const p = V.photo, manual = !!p && p.src === 'manual';
+  $('vPrev').hidden = !p;
+  if (p) $('vPrev').src = manual ? p.cv.toDataURL('image/jpeg', 0.82) : vPhotoJpeg(p, p.lat, p.lng);
+  $('vManual').hidden = !manual;
   vGpsView();
 }
 function vResetPhoto() { V.photo = null; $('vLat').value = ''; $('vLng').value = ''; $('vManStat').hidden = true; vLocStatus(''); vShowPhoto(); }
@@ -1068,27 +1114,33 @@ $('vCam').onchange = async e => {
   if (!file) return;
   // some phones/browsers open the gallery instead of the camera — treat an old picture as a gallery photo
   if (file.lastModified && Date.now() - file.lastModified > 10 * 60000) return vFromGallery(file, 'This picture is not new, so it is treated as a gallery photo. ');
-  const ticket = ++V.ticket;
+  const ticket = ++V.ticket, when = Date.now();
   vResetPhoto();
   vLocStatus('<span class="spin"></span> Adding GPS location and date to the photo…');
   try {
-    const im = await loadImgFile(file);
-    let fix = null;
-    try { fix = await vGetFix(25000); } catch (err) {}
+    const cv = toCanvas(await loadImgFile(file));
     if (ticket !== V.ticket) return;
-    const cv = toCanvas(im);
-    if (fix) {
-      stampCanvas(cv, stampLines(fix.lat, fix.lng, fix.acc, fix.time || Date.now()));
-      V.photo = { dataUrl: cv.toDataURL('image/jpeg', 0.82), lat: fix.lat, lng: fix.lng, acc: fix.acc, src: 'camera' };
-      vLocStatus(`✔ Location from GPS: ${fix.lat.toFixed(6)}, ${fix.lng.toFixed(6)} (±${Math.round(fix.acc)} m) — printed on the photo · ${mapLink(fix.lat, fix.lng)}`, 'ok');
-    } else {
-      // no GPS: keep the photo, ask for the location by hand (stamped when saving)
-      V.photo = { dataUrl: cv.toDataURL('image/jpeg', 0.82), raw: true, src: 'manual', when: Date.now() };
-      vLocStatus('⚠️ GPS location could not be read. Turn on phone location and take the photo again, or enter Lat / Long below.', 'warn');
-    }
-    vShowPhoto();
-  } catch (err) { vLocStatus(esc(err.message), 'bad'); }
+    await vLocateCamera(cv, when, ticket);
+  } catch (err) { if (ticket === V.ticket) vLocStatus(esc(err.message), 'bad'); }
 };
+// Gives a camera photo its GPS location; without an accurate one the photo is kept, to try again or type it.
+async function vLocateCamera(cv, when, ticket) {
+  let fix = null, why = '';
+  try {
+    fix = await vGetFix(40000, f => { if (ticket === V.ticket) vLocStatus('<span class="spin"></span> ' + (f ? `GPS ±${Math.round(f.acc)} m… waiting for ±${MAX_ACC} m or better` : 'Waiting for GPS…')); });
+  } catch (err) { why = err.message; }
+  if (ticket !== V.ticket) return;
+  if (fix) {
+    $('vLat').value = ''; $('vLng').value = ''; $('vManStat').hidden = true;
+    V.photo = { cv, stamp: true, lat: fix.lat, lng: fix.lng, acc: fix.acc, when, note: '', src: 'camera' };
+    vLocStatus(`✔ Location from GPS: ${fix.lat.toFixed(6)}, ${fix.lng.toFixed(6)} (±${Math.round(fix.acc)} m) — printed on the photo · ${mapLink(fix.lat, fix.lng)}`, 'ok');
+  } else {
+    V.photo = { cv, stamp: true, when, note: 'location entered manually', src: 'manual' };
+    vLocStatus('⚠️ ' + esc(why) + ' Your photo is kept. Stand in the open and try again:<br><button type="button" class="btn sec" id="vGpsRetry" style="margin-top:8px;padding:8px 12px;font-size:14px">📍 Try GPS again</button>', 'warn');
+    $('vGpsRetry').onclick = () => vLocateCamera(cv, when, ++V.ticket);
+  }
+  vShowPhoto();
+}
 
 // 🖼️ gallery: location from the photo (hidden GPS data or printed text), else typed by hand
 $('vGal').onchange = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) vFromGallery(f, ''); };
@@ -1101,8 +1153,7 @@ async function vFromGallery(file, prefix) {
     const ex = readExif(await file.slice(0, 1024 * 1024).arrayBuffer());
     if (ticket !== V.ticket) return;
     if (ex && ex.lat != null) {
-      const cv = stampCanvas(toCanvas(im), stampLines(ex.lat, ex.lng, 0, exifWhen(ex.time) || istTime(file.lastModified || Date.now()) + ' IST', 'from photo GPS'));
-      V.photo = { dataUrl: cv.toDataURL('image/jpeg', 0.82), lat: ex.lat, lng: ex.lng, src: 'gallery-exif' };
+      V.photo = { cv: toCanvas(im), stamp: true, lat: ex.lat, lng: ex.lng, when: exifWhen(ex.time) || file.lastModified || Date.now(), note: 'from photo GPS', src: 'gallery-exif' };
       vLocStatus(esc(prefix) + `✔ Location from the photo's GPS data: ${ex.lat.toFixed(6)}, ${ex.lng.toFixed(6)} — printed on the photo · ${mapLink(ex.lat, ex.lng)}`, 'ok');
     } else {
       vLocStatus(esc(prefix) + '<span class="spin"></span> Looking for Lat / Long printed on the photo…');
@@ -1112,16 +1163,16 @@ async function vFromGallery(file, prefix) {
       if (ticket !== V.ticket) return;
       const cv = toCanvas(im);
       if (got) {
-        V.photo = { dataUrl: cv.toDataURL('image/jpeg', 0.85), lat: got.lat, lng: got.lng, src: 'gallery-text' };
+        V.photo = { cv, stamp: false, lat: got.lat, lng: got.lng, src: 'gallery-text' };   // already has its own stamp
         vLocStatus(esc(prefix) + `✔ Location read from the text on the photo: <b>${got.lat.toFixed(6)}, ${got.lng.toFixed(6)}</b> — please compare with the photo · ${mapLink(got.lat, got.lng)}`, 'ok');
       } else {
-        V.photo = { dataUrl: cv.toDataURL('image/jpeg', 0.85), raw: true, src: 'manual', when: file.lastModified || Date.now() };
+        V.photo = { cv, stamp: true, src: 'manual', when: file.lastModified || Date.now(), note: 'location entered manually' };
         vLocStatus(esc(prefix) + 'This photo has no location printed on it. Enter Lat / Long below.', 'warn');
       }
     }
     vShowPhoto();
     if (V.photo && V.photo.src === 'manual') $('vLat').focus();
-  } catch (err) { vLocStatus(esc(err.message), 'bad'); }
+  } catch (err) { if (ticket === V.ticket) vLocStatus(esc(err.message), 'bad'); }
   finally { $('vGalBtn').disabled = false; $('vCamBtn').disabled = false; }
 }
 // manual Lat / Long check (same rules as the report form)
@@ -1139,8 +1190,8 @@ async function vFromGallery(file, prefix) {
 }));
 
 /* ---- save (phone first, then upload) ---- */
-$('vform').onsubmit = async e => {
-  e.preventDefault();
+$('vform').onsubmit = e => { e.preventDefault(); saveOnce($('vSave'), saveVerification); };
+async function saveVerification() {
   const v = id => $(id).value.trim();
   const need = [['vSubdiv', 'Subdivision'], ['vSubst', 'Substation'], ['vFeeder', 'Feeder'], ['vType', 'Pole Type'], ['vCount', 'No Of Pole Damage']];
   for (const [id, name] of need) if (!v(id)) { toast(name + ' is required', true); $(id).focus(); return; }
@@ -1152,20 +1203,18 @@ $('vform').onsubmit = async e => {
   else { toast('Manufacturing Date: choose Full date, Only year or Not visible', true); return; }
   if (!V.cond) { toast('Choose Condition At Site (OK / Damaged)', true); return; }
   if (!V.photo) { toast('Take or choose one photo', true); return; }
-  let lat = V.photo.lat, lng = V.photo.lng, dataUrl = V.photo.dataUrl;
-  if (V.photo.src === 'manual') {
+  const p = V.photo;
+  let lat = p.lat, lng = p.lng;
+  if (p.src === 'manual') {
     lat = parseFloat(v('vLat')); lng = parseFloat(v('vLng'));
     if (!isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) { toast('Enter a valid Lat / Long', true); $('vLat').focus(); return; }
-    // print the typed location on the photo too, so the report shows it
-    const im = await new Promise(r => { const i = new Image(); i.onload = () => r(i); i.src = dataUrl; });
-    dataUrl = stampCanvas(toCanvas(im), stampLines(lat, lng, 0, V.photo.when || Date.now(), 'location entered manually')).toDataURL('image/jpeg', 0.82);
   }
   const item = {
     type: 'verify', sid: newSid(), at: Date.now(),
     rec: { subdiv: v('vSubdiv'), subst: v('vSubst'), feeder: v('vFeeder'), ptype: v('vType'), count: v('vCount'),
            firm: v('vFirm'), mdate, cond: V.cond, remarks: v('vRemarks'), lat: Number(lat).toFixed(6), lng: Number(lng).toFixed(6),
-           src: V.photo.src, at: Date.now() },
-    photo: dataUrl, tries: 0, lastError: ''
+           src: p.src, acc: p.acc ? Math.round(p.acc) : '', at: Date.now() },
+    photo: vPhotoJpeg(p, lat, lng), tries: 0, lastError: ''
   };
   try {
     await DB.put('outbox', item);
@@ -1177,8 +1226,9 @@ $('vform').onsubmit = async e => {
   V.ticket++; vResetPhoto();
   toast(navigator.onLine ? 'Saved ✓ uploading…' : 'Saved on phone ✓ — will upload when network returns');
   window.scrollTo({ top: 0, behavior: 'smooth' });
-  await renderHistory(); netStatus(); syncNow();
-};
+  renderHistory(); netStatus(); syncNow();
+  return true;
+}
 
 /* =====================================================
    REPORT (PDF) — layout of "Devi Aapda Pole – Site Cross Verification Report"
@@ -1252,19 +1302,17 @@ $('rShow').onclick = async () => {
 // "8.5 M PCC" → "PCC POLE 8.5 MTR. LONG" (as written in the sample report)
 function poleTypeText(t) { const m = String(t || '').match(/([\d.]+)\s*M\s*(PCC|STP)/i); return m ? `${m[2].toUpperCase()} POLE ${m[1]} MTR. LONG` : t; }
 
-// Crop a photo to the cell size, keeping the bottom (where the location/date stamp is).
-function cropForCell(dataUrl, w, h) {
+// Whole photo, scaled to fit the cell (nothing is cut off). w/h = size on the page.
+function fitForCell(dataUrl, maxW, maxH) {
   return new Promise(res => {
     const im = new Image();
     im.onload = () => {
-      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-      const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-      const s = Math.max(w / im.width, h / im.height), sw = w / s, sh = h / s;
-      const sx = (im.width - sw) / 2, sy = im.height - sh;          // centred horizontally, bottom-aligned
-      g.drawImage(im, sx, sy, sw, sh, 0, 0, w, h);
-      res(cv.toDataURL('image/jpeg', 0.85));
+      const k = Math.min(maxW / im.width, maxH / im.height), w = Math.round(im.width * k), h = Math.round(im.height * k);
+      const cv = document.createElement('canvas'); cv.width = w * 2; cv.height = h * 2;
+      const g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(im, 0, 0, cv.width, cv.height);
+      res({ src: cv.toDataURL('image/jpeg', 0.9), w, h });
     };
-    im.onerror = () => res('');
+    im.onerror = () => res(null);
     im.src = dataUrl;
   });
 }
@@ -1275,18 +1323,57 @@ const PG = { W: 1100, H: 850, M: 36, TITLE: 64, HEAD: 96, ROW: 168,
          ['No. of<br>Poles', 54], ['Manufacturing<br>Firm Name', 112], ['Manufacturing<br>Date', 112], ['Condition at<br>Site (OK /<br>Damaged)', 90],
          ['Remarks', 80], ['Photo', 238]] };
 
+// Upright photos leave space beside them: the location is written there in readable type.
+function photoCell(r) {
+  if (!r.img) return '<span class="na">Photo not available</span>';
+  const free = PG.cols[9][1] - r.img.w;
+  const cap = free >= 64 && (r.lat || r.lng) ? `<div class="cap" style="left:${r.img.w}px;width:${free}px"><b>Lat</b><br>${esc(r.lat)}<br><b>Long</b><br>${esc(r.lng)}<br><b>Verified</b><br>${esc(r.vdate)}</div>` : '';
+  return `<div class="pw"><img src="${r.img.src}" width="${r.img.w}" height="${r.img.h}" style="${cap ? '' : 'margin:0 auto'}">${cap}</div>`;
+}
+
 function pageHtml(rows, first, startNo, t1, t2) {
   const cg = PG.cols.map(c => `<col style="width:${c[1]}px">`).join('');
   const head = `<tr class="h">${PG.cols.map(c => `<th>${c[0]}</th>`).join('')}</tr>`;
   const body = rows.map((r, i) => `<tr class="d">
       <td>${startNo + i}</td><td>${esc(r.div)}${r.subdiv ? ' /<br>' + esc(r.subdiv) : ''}</td><td>${esc(r.subst)}${r.feeder ? '<br>/ ' + esc(r.feeder) : ''}</td>
       <td>${esc(poleTypeText(r.ptype))}</td><td>${esc(r.count)}</td><td>${esc(r.firm || '----')}</td><td>${esc(r.mdate || '----')}</td>
-      <td>${esc(String(r.cond || '').toUpperCase())}</td><td class="rm">${esc(r.remarks || '----')}</td>
-      <td class="ph">${r.img ? `<img src="${r.img}" width="${PG.cols[9][1]}" height="${PG.ROW}">` : '<span class="na">Photo not available</span>'}</td></tr>`).join('');
+      <td>${esc(String(r.cond || '').toUpperCase())}</td><td class="rm">${r.longRemark ? 'See the line below' : esc(r.remarks || '----')}</td>
+      <td class="ph">${photoCell(r)}</td></tr>` + (r.longRemark ? `<tr class="lr"><td colspan="${PG.cols.length}"><b>Remarks (Sl. No. ${startNo + i}):</b> ${esc(r.remarks)}</td></tr>` : '')).join('');
   return `<div class="pdfpage" style="width:${PG.W}px;height:${PG.H}px;padding:${PG.M}px ${PG.M}px;background:#fff;box-sizing:border-box">
     <table class="pt">${cg}
       ${first ? `<tr class="t"><td colspan="${PG.cols.length}"><b>${esc(t1)}</b><br><b>${esc(t2)}</b></td></tr>` : ''}
       ${head}${body}</table></div>`;
+}
+
+// Splits the rows into pages by their real height, so nothing runs off the bottom of a page.
+// At most 3 rows under the title on page 1, then 4 per page (as in the sample).
+function paginate(rows, wrap, t1, t2) {
+  const measure = () => {
+    wrap.innerHTML = pageHtml(rows, true, 1, t1, t2);
+    const h = []; let top = 0;
+    wrap.querySelectorAll('tr').forEach(tr => {
+      const y = tr.getBoundingClientRect().height;
+      if (tr.className === 'd') h.push(y); else if (tr.className === 'lr') h[h.length - 1] += y;
+      if (tr.className === 't') top = y;
+    });
+    return { h, top, head: wrap.querySelector('tr.h').getBoundingClientRect().height };
+  };
+  rows.forEach(r => { r.longRemark = false; });
+  // a remark too long for its narrow column goes on a full-width line under the row
+  wrap.innerHTML = pageHtml(rows, true, 1, t1, t2);
+  wrap.querySelectorAll('tr.d').forEach((tr, i) => {
+    const td = tr.querySelector('td.rm'), rg = document.createRange(); rg.selectNodeContents(td);
+    rows[i].longRemark = rg.getBoundingClientRect().height > PG.ROW - 4;
+  });
+  const m = measure(), room = PG.H - 2 * PG.M - m.head - 2, pages = [];
+  let cur = [], used = m.top;
+  rows.forEach((r, i) => {
+    const max = pages.length ? 4 : 3;
+    if (cur.length && (cur.length >= max || used + m.h[i] > room)) { pages.push(cur); cur = []; used = 0; }
+    cur.push(r); used += m.h[i];
+  });
+  if (cur.length) pages.push(cur);
+  return pages;
 }
 
 const PDF_CSS = `
@@ -1299,6 +1386,9 @@ const PDF_CSS = `
   .pdfwrap tr.d td.rm{text-transform:none}
   .pdfwrap tr.d td.ph{padding:0;line-height:0}
   .pdfwrap td.ph img{display:block}
+  .pdfwrap .pw{position:relative}
+  .pdfwrap .cap{position:absolute;top:28px;font:11px/1.45 Arial,Helvetica,sans-serif;text-transform:none;text-align:center}
+  .pdfwrap tr.lr td{padding:6px 8px;text-align:left;font:12px/1.4 "Times New Roman",Times,serif}
   .pdfwrap .na{font:12px Arial;color:#777;line-height:1.4}`;
 
 $('rPdf').onclick = async () => {
@@ -1320,17 +1410,14 @@ $('rPdf').onclick = async () => {
       rStatus(`<span class="spin"></span> Downloading photos… ${Math.min(i + 4, ids.length)} / ${ids.length}`);
       rProgress(0.05 + 0.45 * (i / Math.max(1, ids.length)));
       const got = await call('getPhotos', ids.slice(i, i + 4));
-      for (const p of got) if (p.data) photos[p.id] = await cropForCell(`data:${p.mime};base64,${p.data}`, PG.cols[9][1] * 2, PG.ROW * 2);
+      for (const p of got) if (p.data) photos[p.id] = await fitForCell(`data:${p.mime};base64,${p.data}`, PG.cols[9][1] - 2, PG.ROW - 2);
     }
-    rows.forEach(r => { r.img = photos[r.photoId] || ''; });
+    rows.forEach(r => { r.img = photos[r.photoId] || null; });
 
-    // pages: 3 rows under the title on page 1, then 4 rows per page (as in the sample)
-    const pages = []; let i = 0;
-    pages.push(rows.slice(0, 3)); i = 3;
-    while (i < rows.length) { pages.push(rows.slice(i, i + 4)); i += 4; }
     document.head.appendChild(style); document.body.appendChild(wrap);
     const t1 = $('rT1').value.trim(), t2 = $('rT2').value.trim();
     lsSet('rT1', t1); lsSet('rT2', t2);
+    const pages = paginate(rows, wrap, t1, t2);
     const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter', compress: true });
     let no = 1;
     for (let p = 0; p < pages.length; p++) {
