@@ -73,10 +73,16 @@
   /* report tab */
   .rtable{width:100%;border-collapse:collapse;font-size:13px;background:#fff}
   .rtable th,.rtable td{border-bottom:1px solid var(--line);padding:6px 5px;text-align:left;vertical-align:top}
+  .rtable .muted{overflow-wrap:anywhere}
+  .rtable th:last-child,.rtable td:last-child{text-align:right}
   .rtable th{background:#f6f5f3;font-weight:600;position:sticky;top:0}
   .rscroll{max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:9px;margin-top:10px}
   .prog{height:8px;background:#f0edea;border-radius:4px;overflow:hidden;margin-top:10px}
   .prog span{display:block;height:100%;width:0;background:var(--pri);transition:width .2s}
+  .narrow{display:none}
+  @media (max-width:640px){.narrow{display:block}}   /* the long hint does not fit inside the box on a phone */
+  .dl3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+  .dl3 .btn{padding:12px 6px}
   /* tabs */
   .tabs{display:flex;background:#fff;border-bottom:1px solid var(--line)}
   .tabs button{flex:1;border:0;background:none;padding:8px 2px;font:inherit;font-size:13px;line-height:1.3;font-weight:600;color:var(--mute);border-bottom:3px solid transparent;cursor:pointer}
@@ -173,7 +179,8 @@
           <div><label class="f">No Of Pole Damage <span class="req">*</span></label><input id="vCount" inputmode="numeric" maxlength="4" placeholder="e.g. 1"></div>
         </div>
         <label class="f">Manufacturing Firm</label>
-        <input id="vFirm" list="vFirms" maxlength="150" placeholder="Name written on the pole (if visible)"><datalist id="vFirms"></datalist>
+        <input id="vFirm" list="vFirms" maxlength="150" placeholder="Name written on pole like RGGVY, DDUGJY, SAUBHAGYA, ADB etc (if visible)"><datalist id="vFirms"></datalist>
+        <p class="muted narrow" style="margin:4px 0 0">Name written on pole like RGGVY, DDUGJY, SAUBHAGYA, ADB etc (if visible)</p>
         <label class="f">Manufacturing Date <span class="req">*</span></label>
         <div class="seg" id="vMMode">
           <button type="button" data-m="date">Full date</button>
@@ -219,25 +226,43 @@
   </section>
 
   <section id="vRep" hidden>
+    <div class="card" id="aCard">
+      <div class="ver-row"><div style="flex:1;min-width:0" id="aText"></div>
+        <button type="button" class="btn ghost" id="aBtn" style="padding:8px 12px;font-size:14px"></button></div>
+      <form id="aForm" hidden style="margin-top:10px">
+        <label class="f" for="aPw">Admin password</label>
+        <div class="ver-row"><input type="password" id="aPw" autocomplete="current-password" maxlength="100">
+          <button type="submit" class="btn" id="aGo">Login</button></div>
+        <div class="stat bad" id="aErr" hidden></div>
+      </form>
+    </div>
     <div class="card">
-      <h2>Pole verification report (PDF)</h2>
-      <div class="row">
+      <h2>Reports — PDF / Excel / CSV</h2>
+      <label class="f">Report</label>
+      <div class="seg" id="rType">
+        <button type="button" data-t="verify">✅ Verification</button>
+        <button type="button" data-t="damage">📝 Damage</button>
+      </div>
+      <p class="muted" id="rNoDate" style="margin:10px 0 0" hidden>Older damage reports have no Report Date. Leave the dates empty to include them.</p>
+      <div class="row" id="rDates">
         <div><label class="f">From date</label><input type="date" id="rFrom"></div>
         <div><label class="f">To date</label><input type="date" id="rTo"></div>
       </div>
       <div class="row">
-        <div><label class="f">Subdivision</label><select id="rSubdiv"></select></div>
+        <div><label class="f">Subdivision <span class="req" id="rSubReq">*</span></label><select id="rSubdiv"></select></div>
         <div><label class="f">Substation</label><select id="rSubst"></select></div>
       </div>
       <div class="row">
         <div><label class="f">Feeder</label><select id="rFeeder"></select></div>
-        <div><label class="f">Condition</label><select id="rCond"><option value="">All</option><option>OK</option><option>Damaged</option></select></div>
+        <div id="rCondBox"><label class="f">Condition</label><select id="rCond"><option value="">All</option><option>OK</option><option>Damaged</option></select></div>
       </div>
-      <label class="f">Report title — line 1</label><input id="rT1" maxlength="120">
-      <label class="f">Report title — line 2</label><input id="rT2" maxlength="160">
-      <div class="locbtns" style="margin-top:14px">
-        <button type="button" class="btn sec" id="rShow">🔍 Show list</button>
-        <button type="button" class="btn" id="rPdf">📄 Download PDF</button>
+      <label class="f">PDF title — line 1</label><input id="rT1" maxlength="120">
+      <label class="f">PDF title — line 2</label><input id="rT2" maxlength="160">
+      <button type="button" class="btn sec" id="rShow" style="width:100%;margin-top:14px">🔍 Show list</button>
+      <div class="dl3">
+        <button type="button" class="btn" id="rPdf">⬇ PDF</button>
+        <button type="button" class="btn" id="rXls">⬇ Excel</button>
+        <button type="button" class="btn" id="rCsv">⬇ CSV</button>
       </div>
       <div id="rStat" class="stat" hidden></div>
       <div class="prog" id="rProg" hidden><span></span></div>
@@ -1231,30 +1256,76 @@ async function saveVerification() {
 }
 
 /* =====================================================
-   REPORT (PDF) — layout of "Devi Aapda Pole – Site Cross Verification Report"
+   REPORT (PDF / Excel / CSV) — verification PDF in the layout of "Devi Aapda Pole – Site Cross Verification Report"
    ===================================================== */
 const PDFLIB = {
   jspdf: 'https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js',
-  h2c: 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'
+  h2c: 'https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js',
+  excel: 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js'
 };
-const R = { rows: null, key: '' };
+const R = { rows: null, labels: {}, type: lsGet('rType') === 'damage' ? 'damage' : 'verify' };
 function addScript(src, test) {
   return new Promise((res, rej) => {
     if (test()) return res();
     const s = document.createElement('script'); s.src = src; s.onload = res;
-    s.onerror = () => rej(new Error('PDF tool could not be downloaded — internet is needed the first time.'));
+    s.onerror = () => rej(new Error('Download tool could not be downloaded — internet is needed the first time.'));
     document.head.appendChild(s);
   });
 }
 
+/* ---- admin login: the password is checked by the script; the phone keeps only a 12-hour pass ---- */
+const A = { token: '', exp: 0 };
+try { const a = JSON.parse(lsGet('admin') || '{}'); if (a.exp > Date.now()) { A.token = a.token; A.exp = a.exp; } } catch (e) {}
+const isAdmin = () => !!A.token && A.exp > Date.now();
+function setAdmin(a) {
+  A.token = a ? a.token : ''; A.exp = a ? a.exp : 0;
+  lsSet('admin', a ? JSON.stringify(a) : '');
+  if (!a) { R.rows = null; $('rList').hidden = true; $('rList').innerHTML = ''; rStatus(''); }
+  adminView(); setupReport();
+}
+function adminView() {
+  const on = isAdmin();
+  $('aText').innerHTML = on ? '<b>🔓 Admin</b><div class="muted">All subdivisions can be opened and downloaded</div>' : '<b>Staff view</b><div class="muted">One subdivision at a time</div>';
+  $('aBtn').textContent = on ? 'Logout' : '🔐 Admin login';
+  $('rSubReq').hidden = on;
+  if (on) $('aForm').hidden = true;
+}
+$('aBtn').onclick = () => {
+  if (isAdmin()) { setAdmin(null); return; }
+  $('aForm').hidden = !$('aForm').hidden; $('aErr').hidden = true;
+  if (!$('aForm').hidden) $('aPw').focus();
+};
+$('aForm').onsubmit = async e => {
+  e.preventDefault();
+  const pw = $('aPw').value; if (!pw) return;
+  $('aGo').disabled = true; $('aErr').hidden = true;
+  try { const a = await call('adminLogin', pw); setAdmin(a); toast('Admin login ✓'); }
+  catch (err) { $('aErr').textContent = err.message; $('aErr').hidden = false; }
+  $('aPw').value = ''; $('aGo').disabled = false;
+};
+
+const R_TITLE2 = { verify: 'Devi Aapda Pole – Site Cross Verification Report', damage: 'Devi Aapda – Damaged Pole Report' };
+const t2Key = () => R.type === 'damage' ? 'rT2d' : 'rT2';
+function rTypeView() {
+  segSet('rType', 't', R.type);
+  const dmg = R.type === 'damage';
+  $('rCondBox').hidden = dmg; $('rNoDate').hidden = !dmg;
+  $('rT2').value = lsGet(t2Key()) || R_TITLE2[R.type];
+}
+document.querySelectorAll('#rType button').forEach(b => b.onclick = () => {
+  R.type = b.dataset.t; lsSet('rType', R.type); rTypeView();
+  $('rList').hidden = true; rStatus('');
+});
+
 function setupReport() {
+  adminView();
   if (!S.meta) return;
   const m = S.meta;
   const keep = { u: $('rSubdiv').value, k: $('rSubst').value, f: $('rFeeder').value };
-  fillSelect('rSubdiv', uniq(m.rows.map(r => r.upkhand)), keep.u, 'All', true);
+  fillSelect('rSubdiv', uniq(m.rows.map(r => r.upkhand)), keep.u, isAdmin() ? 'All subdivisions' : '— Select —', true);
   rOnSubdiv(keep.k, keep.f);
   if (!$('rT1').value) $('rT1').value = lsGet('rT1') || [m.constants.khand, m.constants.mandal].filter(Boolean).join(', ');
-  if (!$('rT2').value) $('rT2').value = lsGet('rT2') || 'Devi Aapda Pole – Site Cross Verification Report';
+  rTypeView();
 }
 function rOnSubdiv(keepK, keepF) {
   const u = $('rSubdiv').value;
@@ -1268,36 +1339,130 @@ function rOnSubst(keepF) {
 $('rSubdiv').onchange = () => rOnSubdiv();
 $('rSubst').onchange = () => rOnSubst();
 $('rT1').onchange = () => lsSet('rT1', $('rT1').value);
-$('rT2').onchange = () => lsSet('rT2', $('rT2').value);
+$('rT2').onchange = () => lsSet(t2Key(), $('rT2').value);
 
 function rStatus(html, cls) { const el = $('rStat'); el.hidden = !html; el.className = 'stat ' + (cls || ''); el.innerHTML = html || ''; }
 function rProgress(frac) { const p = $('rProg'); p.hidden = frac == null; if (frac != null) p.firstElementChild.style.width = Math.round(frac * 100) + '%'; }
 const rFilters = () => ({ from: $('rFrom').value, to: $('rTo').value, subdiv: $('rSubdiv').value, subst: $('rSubst').value, feeder: $('rFeeder').value, cond: $('rCond').value });
 
+const toNum = s => parseInt(String(s).replace(/[^\d]/g, ''), 10) || 0;
 async function rFetch() {
-  if (!navigator.onLine) throw new Error('The report needs an internet connection (photos come from Google Drive).');
-  if (S.outbox && S.outbox.some(x => x.type === 'verify')) toast('Some verifications on this phone are not uploaded yet — they are not in the report.', true);
-  const f = rFilters();
+  if (!navigator.onLine) throw new Error('The report needs an internet connection.');
+  const f = rFilters(), dmg = R.type === 'damage';
+  if (!isAdmin() && !f.subdiv) { $('rSubdiv').focus(); throw new Error('Select a Subdivision first. Only the admin can open all subdivisions together.'); }
   if (f.from && f.to && f.from > f.to) throw new Error('"From date" is after "To date".');
-  const res = await call('getVerifications', f);
-  const num = s => parseInt(String(s).replace(/[^\d]/g, ''), 10) || 0;
-  R.rows = res.rows.sort((a, b) => (a.iso || '').localeCompare(b.iso || '') || num(a.sn) - num(b.sn));
+  const pending = (S.outbox || []).filter(x => (x.type === 'verify') !== dmg).length;
+  if (pending) toast(`${pending} entries on this phone are not uploaded yet — they are not in the report.`, true);
+  let res;
+  try { res = await call(dmg ? 'getReports' : 'getVerifications', f, isAdmin() ? A.token : ''); }
+  catch (e) {
+    if (/^ADMIN_EXPIRED/.test(e.message)) { setAdmin(null); throw new Error('Admin login has ended. Please log in again.'); }
+    throw e;
+  }
+  R.labels = res.labels || {}; R.undated = res.undated || 0;
+  R.rows = dmg ? res.rows : res.rows.sort((a, b) => (a.iso || '').localeCompare(b.iso || '') || toNum(a.sn) - toNum(b.sn));
   return R.rows;
 }
+const rPoles = rows => rows.reduce((s, r) => s + (R.type === 'damage' ? Number(r.n) || 0 : parseInt(r.count) || 0), 0);
+const rCount = rows => `<b>${fmt(rows.length)}</b> ${R.type === 'damage' ? 'damage report(s)' : 'verification(s)'} · ${fmt(rPoles(rows))} pole(s)` + undatedNote();
+const undatedNote = () => R.type === 'damage' && R.undated ? `<br>${fmt(R.undated)} older report(s) without a Report Date are not included.` : '';
+const NO_ROWS = 'No entry matches these filters.';
 
-$('rShow').onclick = async () => {
-  const btn = $('rShow'); btn.disabled = true; rStatus('<span class="spin"></span> Loading…'); $('rList').hidden = true;
+// One report action at a time: buttons off, status line, errors shown
+async function rRun(fn) {
+  const all = ['rShow', 'rPdf', 'rXls', 'rCsv'].map($).concat([...document.querySelectorAll('#rType button')], $('aBtn'));
+  all.forEach(b => { b.disabled = true; });
+  rStatus('<span class="spin"></span> Loading…');
   try {
     const rows = await rFetch();
-    rStatus(rows.length ? `<b>${rows.length}</b> verification(s) found · ${rows.reduce((s, r) => s + (parseInt(r.count) || 0), 0)} pole(s)` : 'No verification matches these filters.', rows.length ? 'ok' : 'warn');
-    if (rows.length) {
-      $('rList').hidden = false;
-      $('rList').innerHTML = '<table class="rtable"><thead><tr><th>S.No</th><th>Date</th><th>Substation / Feeder</th><th>Type</th><th>Poles</th><th>Cond.</th></tr></thead><tbody>' +
-        rows.map(r => `<tr><td>${esc(r.sn)}</td><td>${esc(r.vdate)}</td><td>${esc(r.subst)}<br><span class="muted">${esc(r.feeder)}</span></td><td>${esc(r.ptype)}</td><td>${esc(r.count)}</td><td>${esc(r.cond)}</td></tr>`).join('') + '</tbody></table>';
-    }
+    if (!rows.length) { $('rList').hidden = true; rStatus(NO_ROWS + undatedNote(), 'warn'); } else await fn(rows);
   } catch (e) { rStatus(esc(e.message), 'bad'); }
-  btn.disabled = false;
-};
+  finally { all.forEach(b => { b.disabled = false; }); setTimeout(() => rProgress(null), 1500); }
+}
+
+$('rShow').onclick = () => { $('rList').hidden = true; rRun(async rows => {
+  const dmg = R.type === 'damage';
+  rStatus(rCount(rows), 'ok');
+  $('rList').hidden = false;
+  $('rList').innerHTML = '<table class="rtable"><thead><tr><th>S.No</th>' + (dmg ? '<th>Substation / Feeder</th><th>Place</th><th>Poles</th>' : '<th>Date</th><th>Substation / Feeder</th><th>Type</th><th>Poles</th><th>Cond.</th>') + '</tr></thead><tbody>' +
+    rows.map(r => dmg
+      ? `<tr><td>${esc(r.sn)}</td><td>${esc(r.upkendra)}<br><span class="muted">${esc(r.feeder)}</span></td><td>${esc(r.sthan)}${r.tippani ? `<br><span class="muted">${esc(r.tippani)}</span>` : ''}${r.rdate ? `<br><span class="muted">${esc(r.rdate)}</span>` : ''}</td><td>${esc(r.poles)}</td></tr>`
+      : `<tr><td>${esc(r.sn)}</td><td>${esc(r.vdate)}</td><td>${esc(r.subst)}<br><span class="muted">${esc(r.feeder)}</span></td><td>${esc(r.ptype)}</td><td>${esc(r.count)}</td><td>${esc(r.cond)}</td></tr>`).join('') + '</tbody></table>';
+}); };
+
+/* ---- Excel / CSV ---- */
+// [heading, field, width, kind]  kind: n = number, d = date, l = link
+function exportCols() {
+  const L = (f, d) => R.labels[f] || d;
+  return R.type === 'damage' ? [
+    [L('sn', 'क्र0 सं0'), 'sn', 8, 'n'], [L('zone', 'जोन का नाम'), 'zone', 13], [L('mandal', 'मण्डल का नाम'), 'mandal', 14], [L('khand', 'खण्ड का नाम'), 'khand', 19],
+    [L('upkhand', 'उपखण्ड का नाम'), 'upkhand', 20], [L('upkendra', 'उपकेन्द्र का नाम'), 'upkendra', 26], [L('feeder', 'फीडर का नाम'), 'feeder', 32], [L('sthan', 'स्थान'), 'sthan', 30],
+    [L('poles', 'क्षतिग्रस्त पोलो की संख्या'), 'poles', 14, 'n'], [L('lng', 'Longitude'), 'lng', 12, 'n'], [L('lat', 'Latitude'), 'lat', 12, 'n'], [L('tippani', 'टिप्पणी'), 'tippani', 45], [L('rdate', 'Report Date'), 'rdate', 14, 'd']
+  ] : [
+    ['S. No.', 'sn', 8, 'n'], ['Division', 'div', 19], ['Subdivision', 'subdiv', 20], ['Substation', 'subst', 26], ['Feeder', 'feeder', 32], ['Pole Type', 'ptype', 13],
+    ['No. of Poles', 'count', 10, 'n'], ['Manufacturing Firm', 'firm', 24], ['Manufacturing Date', 'mdate', 15], ['Condition At Site', 'cond', 12], ['Remarks', 'remarks', 45],
+    ['Date Of Verification', 'iso', 14, 'd'], ['Lat', 'lat', 12, 'n'], ['Long', 'lng', 12, 'n'], ['Photo', 'photoId', 14, 'l']
+  ];
+}
+const photoUrl = id => id ? 'https://drive.google.com/file/d/' + id + '/view' : '';
+const dmy = iso => iso.split('-').reverse().join('.');
+const isNum = v => /^-?\d+(\.\d+)?$/.test(String(v).trim());
+function rFileName(ext) {
+  const f = rFilters(), today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const area = [f.subdiv || 'All', f.subst, f.feeder].filter(Boolean).join('_').replace(/[^\w.-]+/g, '_').slice(0, 90);
+  return R.type === 'damage' && !f.from && !f.to ? `Damaged_Pole_Report_${area}_${today}.${ext}`
+    : `${R.type === 'damage' ? 'Damaged_Pole' : 'Pole_Verification'}_Report_${area}_${f.from || 'start'}_to_${f.to || today}.${ext}`;
+}
+function saveBlob(blob, name) {
+  const a = document.createElement('a'), url = URL.createObjectURL(blob);
+  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+const rReady = (kind, name, rows, extra) => rStatus(`✔ ${kind} ready: <b>${esc(name)}</b><br>${rCount(rows)}${extra || ''}`, 'ok');
+
+$('rCsv').onclick = () => rRun(async rows => {
+  const cols = exportCols(), name = rFileName('csv');
+  const cell = v => {
+    let s = String(v == null ? '' : v);
+    if (/^[=+@\-\t]/.test(s) && !isNum(s)) s = "'" + s;             // never let Excel run typed text as a formula
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  };
+  const val = (r, c) => c[3] === 'l' ? photoUrl(r[c[1]]) : c[3] === 'd' ? r.vdate || r.rdate : r[c[1]];
+  const text = [cols.map(c => cell(c[0]))].concat(rows.map(r => cols.map(c => cell(val(r, c))))).map(x => x.join(',')).join('\r\n') + '\r\n';
+  saveBlob(new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' }), name);     // BOM: Excel shows Hindi correctly
+  rReady('CSV', name, rows);
+});
+
+$('rXls').onclick = () => rRun(async rows => {
+  rStatus('<span class="spin"></span> Preparing Excel…');
+  await addScript(PDFLIB.excel, () => window.ExcelJS);
+  const cols = exportCols(), name = rFileName('xlsx'), wb = new window.ExcelJS.Workbook();
+  const ws = wb.addWorksheet(R.type === 'damage' ? 'Damage' : 'Verification', { views: [{ state: 'frozen', ySplit: 1 }],
+    pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9, printTitlesRow: '1:1' } });
+  ws.columns = cols.map(c => ({ header: c[0], key: c[1], width: c[2] }));
+  rows.forEach(r => {
+    const row = ws.addRow(cols.map(c => {
+      const v = c[3] === 'd' && !r.iso ? r.vdate || r.rdate : r[c[1]];
+      if (c[3] === 'd' && r.iso) return new Date(r.iso + 'T00:00:00Z');
+      if (c[3] === 'l') return v ? { text: 'Open photo', hyperlink: photoUrl(v) } : '';
+      return c[3] === 'n' && isNum(v) ? Number(v) : v || null;
+    }));
+    cols.forEach((c, i) => {
+      const x = row.getCell(i + 1);
+      x.alignment = { vertical: 'top', wrapText: !c[3] };
+      if (c[3] === 'd') x.numFmt = 'dd.mm.yyyy';
+      if (c[1] === 'lat' || c[1] === 'lng') x.numFmt = '0.000000';
+      if (c[3] === 'l' && r.photoId) x.font = { color: { argb: 'FF0563C1' }, underline: true };
+    });
+  });
+  const line = { style: 'thin', color: { argb: 'FFBFBFBF' } };
+  ws.eachRow(row => row.eachCell({ includeEmpty: true }, x => { x.border = { top: line, left: line, bottom: line, right: line }; }));
+  ws.getRow(1).height = 32;
+  ws.getRow(1).eachCell(x => { x.font = { bold: true }; x.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true }; x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF2F2F2' } }; });
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: rows.length + 1, column: cols.length } };
+  saveBlob(new Blob([await wb.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name);
+  rReady('Excel', name, rows);
+});
 
 // "8.5 M PCC" → "PCC POLE 8.5 MTR. LONG" (as written in the sample report)
 function poleTypeText(t) { const m = String(t || '').match(/([\d.]+)\s*M\s*(PCC|STP)/i); return m ? `${m[2].toUpperCase()} POLE ${m[1]} MTR. LONG` : t; }
@@ -1391,59 +1556,80 @@ const PDF_CSS = `
   .pdfwrap tr.lr td{padding:6px 8px;text-align:left;font:12px/1.4 "Times New Roman",Times,serif}
   .pdfwrap .na{font:12px Arial;color:#777;line-height:1.4}`;
 
-$('rPdf').onclick = async () => {
-  const btn = $('rPdf'); btn.disabled = true; $('rShow').disabled = true;
+/* ---- damage report PDF: same columns as the REPORT tab ---- */
+const DCOLS = [['sn', 40], ['zone', 62], ['mandal', 60], ['khand', 88], ['upkhand', 88], ['upkendra', 106], ['feeder', 130], ['sthan', 98], ['poles', 64], ['lng', 68], ['lat', 68], ['tippani', 88], ['rdate', 68]];
+const DMG_CSS = `
+  .pdfwrap .dt tr.h th{height:auto;padding:5px 4px;background:#f2f2f2;font:700 11.5px/1.4 Arial,"Noto Sans Devanagari",Mangal,sans-serif}
+  .pdfwrap .dt tr.d td{height:auto;text-transform:none;padding:4px;font:11px/1.35 Arial,"Noto Sans Devanagari",Mangal,sans-serif}
+  .pdfwrap .dt tr.d td.l{text-align:left}
+  .pdfwrap .dt tr.t td{height:auto;padding:8px;font:700 15px/1.45 Arial,"Noto Sans Devanagari",Mangal,sans-serif}
+  .pdfwrap .dt tr.t span{font-weight:400;font-size:12px}`;
+function dmgHtml(rows, first, t1, t2, sum, fixed) {
+  const labels = exportCols().reduce((o, c) => { o[c[1]] = c[0]; return o; }, {});
+  return `<div class="pdfpage" style="width:${PG.W}px;${fixed ? `height:${PG.H}px;` : ''}padding:${PG.M}px;background:#fff;box-sizing:border-box">
+    <table class="pt dt">${DCOLS.map(c => `<col style="width:${c[1]}px">`).join('')}
+      ${first ? `<tr class="t"><td colspan="${DCOLS.length}">${esc(t1)}<br>${esc(t2)}<br><span>${sum}</span></td></tr>` : ''}
+      <tr class="h">${DCOLS.map(c => `<th>${esc(labels[c[0]])}</th>`).join('')}</tr>
+      ${rows.map(r => `<tr class="d">${DCOLS.map(c => `<td${c[0] === 'sthan' || c[0] === 'tippani' ? ' class="l"' : ''}>${esc(r[c[0]])}</td>`).join('')}</tr>`).join('')}</table></div>`;
+}
+function dmgPages(rows, wrap, t1, t2, sum) {
+  wrap.innerHTML = dmgHtml(rows, true, t1, t2, sum);
+  const hh = q => wrap.querySelector(q).getBoundingClientRect().height;
+  const hs = [...wrap.querySelectorAll('tr.d')].map(tr => tr.getBoundingClientRect().height);
+  const room = PG.H - 2 * PG.M - hh('tr.h') - 2, pages = [];
+  let cur = [], used = hh('tr.t');
+  rows.forEach((r, i) => {
+    if (cur.length && used + hs[i] > room) { pages.push(cur); cur = []; used = 0; }
+    cur.push(r); used += hs[i];
+  });
+  if (cur.length) pages.push(cur);
+  return pages.map((p, i) => dmgHtml(p, i === 0, t1, t2, sum, true));
+}
+
+async function verPages(rows, wrap, t1, t2) {
+  // photos from Google Drive, a few at a time
+  const ids = [...new Set(rows.map(r => r.photoId).filter(Boolean))], photos = {};
+  for (let i = 0; i < ids.length; i += 4) {
+    rStatus(`<span class="spin"></span> Downloading photos… ${Math.min(i + 4, ids.length)} / ${ids.length}`);
+    rProgress(0.05 + 0.45 * (i / ids.length));
+    const got = await call('getPhotos', ids.slice(i, i + 4));
+    for (const p of got) if (p.data) photos[p.id] = await fitForCell(`data:${p.mime};base64,${p.data}`, PG.cols[9][1] - 2, PG.ROW - 2);
+  }
+  rows.forEach(r => { r.img = photos[r.photoId] || null; });
+  let no = 1;
+  return paginate(rows, wrap, t1, t2).map((p, i) => { const h = pageHtml(p, i === 0, no, t1, t2); no += p.length; return h; });
+}
+
+$('rPdf').onclick = () => rRun(async rows => {
   const wrap = document.createElement('div'); wrap.className = 'pdfwrap';
-  const style = document.createElement('style'); style.textContent = PDF_CSS;
+  const style = document.createElement('style'); style.textContent = PDF_CSS + DMG_CSS;
+  const dmg = R.type === 'damage', name = rFileName('pdf');
   try {
-    rStatus('<span class="spin"></span> Loading verifications…'); rProgress(0);
-    const rows = await rFetch();
-    if (!rows.length) { rStatus('No verification matches these filters.', 'warn'); return; }
-    rStatus('<span class="spin"></span> Preparing PDF tool…');
+    rStatus('<span class="spin"></span> Preparing PDF tool…'); rProgress(0);
     await addScript(PDFLIB.h2c, () => window.html2canvas);
     await addScript(PDFLIB.jspdf, () => window.jspdf);
-
-    // photos from Google Drive, a few at a time
-    const ids = [...new Set(rows.map(r => r.photoId).filter(Boolean))];
-    const photos = {};
-    for (let i = 0; i < ids.length; i += 4) {
-      rStatus(`<span class="spin"></span> Downloading photos… ${Math.min(i + 4, ids.length)} / ${ids.length}`);
-      rProgress(0.05 + 0.45 * (i / Math.max(1, ids.length)));
-      const got = await call('getPhotos', ids.slice(i, i + 4));
-      for (const p of got) if (p.data) photos[p.id] = await fitForCell(`data:${p.mime};base64,${p.data}`, PG.cols[9][1] - 2, PG.ROW - 2);
-    }
-    rows.forEach(r => { r.img = photos[r.photoId] || null; });
-
     document.head.appendChild(style); document.body.appendChild(wrap);
     const t1 = $('rT1').value.trim(), t2 = $('rT2').value.trim();
-    lsSet('rT1', t1); lsSet('rT2', t2);
-    const pages = paginate(rows, wrap, t1, t2);
+    lsSet('rT1', t1); lsSet(t2Key(), t2);
+    const f = rFilters(), area = [f.subdiv || 'All subdivisions', f.subst, f.feeder].filter(Boolean).map(esc).join(' / ');
+    const pages = dmg ? dmgPages(rows, wrap, t1, t2, `${area}${f.from || f.to ? ` · ${f.from ? dmy(f.from) : 'start'} to ${f.to ? dmy(f.to) : 'today'}` : ''} · Reports: ${fmt(rows.length)} · Poles: ${fmt(rPoles(rows))}`) : await verPages(rows, wrap, t1, t2);
     const doc = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'letter', compress: true });
-    let no = 1;
     for (let p = 0; p < pages.length; p++) {
       rStatus(`<span class="spin"></span> Making page ${p + 1} / ${pages.length}…`);
-      rProgress(0.5 + 0.5 * (p / pages.length));
-      wrap.innerHTML = pageHtml(pages[p], p === 0, no, t1, t2);
-      no += pages[p].length;
+      const base = dmg ? 0 : 0.5; rProgress(base + (1 - base) * (p / pages.length));
+      wrap.innerHTML = pages[p];
       await new Promise(r => setTimeout(r, 30));
       const canvas = await window.html2canvas(wrap.firstElementChild, { scale: 2, backgroundColor: '#ffffff', logging: false, useCORS: false });
       if (p) doc.addPage('letter', 'landscape');
       doc.addImage(canvas.toDataURL('image/jpeg', 0.82), 'JPEG', 0, 0, 792, 612);
+      canvas.width = canvas.height = 0;                               // free the phone's memory page by page
+      doc.setFontSize(8); doc.text(`Page ${p + 1} / ${pages.length}`, 766, 602, { align: 'right' });
     }
-    const f = rFilters(), today = new Date().toISOString().slice(0, 10);
-    const name = `Pole_Verification_Report_${f.from || 'start'}_to_${f.to || today}.pdf`;
-    doc.setProperties({ title: t2 || 'Pole Verification Report', author: t1 });
+    doc.setProperties({ title: t2 || 'Pole Report', author: t1 });
     doc.save(name);
-    rProgress(1);
-    rStatus(`✔ PDF ready: <b>${esc(name)}</b> · ${rows.length} verification(s) · ${pages.length} page(s)`, 'ok');
-  } catch (e) {
-    rStatus(esc(e.message), 'bad');
-  } finally {
-    wrap.remove(); style.remove();
-    btn.disabled = false; $('rShow').disabled = false;
-    setTimeout(() => rProgress(null), 1500);
-  }
-};
+    rProgress(1); rReady('PDF', name, rows, ` · ${pages.length} page(s)`);
+  } finally { wrap.remove(); style.remove(); }
+});
 
 function renderVerHistory(list) {
   $('vHist').innerHTML = list.length ? list.map(x => `<div class="hist">
